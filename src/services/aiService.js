@@ -5,7 +5,7 @@ class AiService {
     constructor() {
         this.apiToken = process.env.OPENROUTER_API_TOKEN;
         this.baseUrl = 'https://openrouter.ai/api/v1';
-        this.defaultModel = process.env.OPENROUTER_DEFAULT_MODEL || 'meta-llama/llama-3.3-70b-instruct:free';
+        this.defaultModel = process.env.OPENROUTER_DEFAULT_MODEL || 'openai/gpt-4o';
         
         if (!this.apiToken) {
             console.warn('Warning: OPENROUTER_API_TOKEN not found in environment variables');
@@ -80,12 +80,108 @@ class AiService {
     }
 
     /**
+     * Chat dengan tool calling. AI boleh memanggil tool beberapa kali
+     * sebelum memberi jawaban akhir.
+     * @param {Object} params
+     * @param {Array} params.messages - Pesan awal (system, riwayat, user) format OpenAI
+     * @param {Array} params.tools - Definisi tool
+     * @param {Function} params.executeTool - async (name, args) => { output, ... }
+     * @param {number} [params.maxIterations=3] - Batas putaran pemanggilan tool
+     * @returns {Promise<Object>} { content, toolCalls }
+     */
+    async chatWithTools({ messages, tools, executeTool, maxIterations = 3 }) {
+        const conversation = [...messages];
+        const toolCalls = [];
+
+        try {
+            if (!this.apiToken) {
+                throw new Error('OpenRouter API token is not configured');
+            }
+
+            for (let round = 0; round <= maxIterations; round++) {
+                // Putaran terakhir tanpa tool, memaksa AI memberi jawaban akhir
+                const allowTools = round < maxIterations;
+
+                const requestData = {
+                    model: this.defaultModel,
+                    messages: conversation,
+                    max_tokens: 500,
+                    temperature: 0.3,
+                    ...(allowTools && { tools, tool_choice: 'auto' })
+                };
+
+                const response = await axios.post(`${this.baseUrl}/chat/completions`, requestData, {
+                    headers: {
+                        'Authorization': `Bearer ${this.apiToken}`,
+                        'Content-Type': 'application/json',
+                        'X-Title': 'WhatsApp RAG Chatbot'
+                    },
+                    timeout: 30000
+                });
+
+                const message = response.data?.choices?.[0]?.message;
+                if (!message) {
+                    throw new Error('Invalid response format from OpenRouter API');
+                }
+
+                if (!message.tool_calls || message.tool_calls.length === 0) {
+                    return { content: (message.content || '').trim(), toolCalls };
+                }
+
+                // Simpan permintaan tool dari AI, lalu jalankan dan kembalikan hasilnya
+                conversation.push({
+                    role: 'assistant',
+                    content: message.content || null,
+                    tool_calls: message.tool_calls
+                });
+
+                for (const call of message.tool_calls) {
+                    let args = {};
+                    try {
+                        args = JSON.parse(call.function.arguments || '{}');
+                    } catch (parseError) {
+                        logger.warn('Invalid tool arguments from AI', { arguments: call.function.arguments });
+                    }
+
+                    const result = await executeTool(call.function.name, args);
+                    toolCalls.push({ name: call.function.name, arguments: args, ...result });
+                    logger.info('Tool executed', {
+                        tool: call.function.name,
+                        arguments: args,
+                        success: result.success,
+                        summary: result.summary,
+                        durationMs: result.durationMs
+                    });
+
+                    conversation.push({
+                        role: 'tool',
+                        tool_call_id: call.id,
+                        content: result.output
+                    });
+                }
+            }
+
+            throw new Error('Tool calling loop ended without final answer');
+
+        } catch (error) {
+            console.error('Error in chatWithTools:', error.message);
+            if (error.response) {
+                console.error('API Error Status:', error.response.status);
+                console.error('API Error Data:', error.response.data);
+            }
+
+            const lastUser = [...messages].reverse().find(m => m.role === 'user');
+            return { content: this.getFallbackResponse(lastUser?.content || ''), toolCalls };
+        }
+    }
+
+    /**
      * Get fallback response when AI service fails
      * @param {string} prompt - Original user prompt
      * @returns {string} Fallback response
      */
     getFallbackResponse(prompt) {
-        const storeName = process.env.STORE_NAME || 'Toko Conveyor Belt dan Safety';
+        const storeName = process.env.STORE_NAME || 'Profil Perusahaan VSN';
         
         // Simple keyword-based responses
         const lowerPrompt = prompt.toLowerCase();

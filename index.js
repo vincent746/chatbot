@@ -5,6 +5,10 @@ const swaggerJsdoc = require('swagger-jsdoc');
 const swaggerUi = require('swagger-ui-express');
 const botHandler = require('./src/bot/botHandler');
 const botRoutes = require('./src/routes/botRoutes');
+const ragRoutes = require('./src/routes/ragRoutes');
+const handoffRoutes = require('./src/routes/handoffRoutes');
+const ragService = require('./src/services/ragService');
+const apiKeyAuth = require('./src/middleware/apiKey');
 const logger = require('./src/helper/logger');
 
 class ChatbotServer {
@@ -39,11 +43,19 @@ class ChatbotServer {
                         description: 'Development server'
                     }
                 ],
+                components: {
+                    securitySchemes: {
+                        ApiKeyAuth: { type: 'apiKey', in: 'header', name: 'X-API-Key' }
+                    }
+                },
+                security: [{ ApiKeyAuth: [] }],
                 tags: [
                     { name: 'Bot Management', description: 'Bot initialization and management' },
                     { name: 'Messaging', description: 'Send messages via bot' },
                     { name: 'Testing', description: 'Test RAG system' },
-                    { name: 'Monitoring', description: 'Status and health checks' }
+                    { name: 'Monitoring', description: 'Status and health checks' },
+                    { name: 'Knowledge Base', description: 'Upload dan index PDF informasi perusahaan' },
+                    { name: 'Handoff', description: 'Pengalihan percakapan ke admin (take dan selesai)' }
                 ]
             },
             apis: ['./src/routes/*.js']
@@ -96,7 +108,9 @@ class ChatbotServer {
         });
 
         // Bot API routes
-        this.app.use('/api/bot', botRoutes);
+        this.app.use('/api/bot', apiKeyAuth, botRoutes);
+        this.app.use('/api/rag', apiKeyAuth, ragRoutes);
+        this.app.use('/api/handoff', apiKeyAuth, handoffRoutes);
 
         // 404 handler
         this.app.use('*', (req, res) => {
@@ -116,7 +130,7 @@ class ChatbotServer {
         this.app.use((error, req, res, next) => {
             logger.logError(error, `Express Error Handler - ${req.method} ${req.path}`);
             
-            res.status(error.status || 500).json({
+            res.status(error.status || (error.name === 'MulterError' ? 400 : 500)).json({
                 success: false,
                 message: process.env.NODE_ENV === 'production' ? 
                     'Internal server error' : 
@@ -157,6 +171,11 @@ class ChatbotServer {
                     pid: process.pid
                 });
             });
+
+            // Pastikan PDF knowledge base sudah ter-index (tidak memblokir startup)
+            ragService.ensureIndexed()
+                .then(result => result && logger.info('RAG index check done', result))
+                .catch(error => logger.logError(error, 'RAG ensureIndexed failed'));
 
             // Auto-initialize bot if configured
             if (process.env.AUTO_START_BOT === 'true') {

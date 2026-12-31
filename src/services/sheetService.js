@@ -1,7 +1,7 @@
 /**
- * Google Sheets Service
- * Using opensheet.elk.sh for easy Google Sheets integration without API key
- * Supports dynamic headers - no need to hardcode column names
+ * Barang Service (API Database)
+ * Mengambil data barang dari REST API backend (API_BASE_URL + /api/barang/)
+ * Supports dynamic fields - no need to hardcode column names
  */
 
 const axios = require('axios');
@@ -9,138 +9,50 @@ const logger = require('../helper/logger');
 
 class SheetService {
     constructor() {
-        // OpenSheet URL format: https://opensheet.elk.sh/{SHEET_ID}/{SHEET_NAME}
-        this.sheetId = process.env.GOOGLE_SHEET_ID || '1EL9GG2wWCM0u5AfkJ5ABGP6h-z31ylhULR5MCCM39nY';
-        this.sheetName = process.env.GOOGLE_SHEET_NAME || 'list_barang';
-        this.baseUrl = `https://opensheet.elk.sh/${this.sheetId}/${this.sheetName}`;
-        
-        // Cache untuk data dan headers
+        // Base URL diambil dari .env (API_BASE_URL), endpoint ditambahkan di sini
+        const apiBaseUrl = (process.env.API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+        this.baseUrl = `${apiBaseUrl}/api/barang/`;
+
+        // Cache singkat agar stok tidak basi tapi API tidak dipanggil di setiap pesan
         this.cachedData = null;
-        this.cachedHeaders = null;
-        this.cacheExpiry = 5 * 60 * 1000; // 5 menit
+        this.cacheExpiry = (Number(process.env.BARANG_CACHE_SECONDS) || 60) * 1000;
         this.lastFetchTime = null;
     }
 
     /**
-     * Convert sheet data to formatted text for AI context
-     * @returns {Promise<string>} Formatted text representation of sheet data
+     * Ambil semua barang dari API
+     * @returns {Promise<Array>} Array barang (bisa kosong jika API tidak punya data)
+     * @throws {Error} Jika API tidak dapat dihubungi atau response tidak valid
      */
-    async getFormattedDataForAI() {
-        try {
-            const products = await this.getAllProducts();
-            const headers = await this.getHeaders();
-            
-            if (products.length === 0) {
-                return 'Tidak ada data produk tersedia.';
-            }
-
-            // Format data untuk AI context
-            let formattedText = 'Berikut daftar produk dan informasi:\n\n';
-            
-            products.forEach((product, index) => {
-                formattedText += `${index + 1}. `;
-                
-                // Format semua field secara dinamis
-                const fields = headers.map(header => {
-                    const value = product[header];
-                    return `${header}: ${value}`;
-                }).join(', ');
-                
-                formattedText += fields + '\n';
-            });
-            
-            return formattedText;
-
-        } catch (error) {
-            logger.error('Error formatting data for AI:', {
-                error: error.message,
-                stack: error.stack
-            });
-            // Return empty string instead of throwing to prevent unhandled rejection
-            return '';
+    async getProducts() {
+        if (this.cachedData && this.lastFetchTime &&
+            (Date.now() - this.lastFetchTime) < this.cacheExpiry) {
+            logger.info('Using cached barang data');
+            return this.cachedData;
         }
-    }
 
-    /**
-     * Get all products from Google Sheets (with dynamic headers)
-     * @returns {Promise<Array>} Array of products
-     */
-    async getAllProducts() {
+        logger.info('Fetching data from API', { url: this.baseUrl });
+
         try {
-            return await this.fetchFromOpenSheet();
-        } catch (error) {
-            logger.error('Error getting products from Google Sheets:', {
-                error: error.message,
-                stack: error.stack
-            });
-            // Return empty array instead of throwing to prevent unhandled rejection
-            return [];
-        }
-    }
-
-    /**
-     * Get available headers/columns from sheet
-     * @returns {Promise<Array>} Array of header names
-     */
-    async getHeaders() {
-        try {
-            if (!this.cachedHeaders) {
-                await this.fetchFromOpenSheet();
-            }
-            return this.cachedHeaders || [];
-        } catch (error) {
-            logger.error('Error getting headers:', {
-                error: error.message,
-                stack: error.stack
-            });
-            // Return empty array instead of throwing to prevent unhandled rejection
-            return [];
-        }
-    }
-
-    /**
-     * Fetch data from OpenSheet API
-     * @returns {Promise<Array>} Array of products with dynamic headers
-     */
-    async fetchFromOpenSheet() {
-        try {
-            // Check cache
-            if (this.cachedData && this.lastFetchTime && 
-                (Date.now() - this.lastFetchTime) < this.cacheExpiry) {
-                logger.info('Using cached sheet data');
-                return this.cachedData;
-            }
-
-            logger.info('Fetching data from OpenSheet', { url: this.baseUrl });
-            
             const response = await axios.get(this.baseUrl, {
-                timeout: 10000 // 10 seconds timeout
+                timeout: 8000 // 8 seconds timeout
             });
 
-            if (response.data && Array.isArray(response.data) && response.data.length > 0) {
-                // Extract headers dynamically from first row
-                this.cachedHeaders = Object.keys(response.data[0]);
-                
-                // Cache data
-                this.cachedData = response.data;
-                this.lastFetchTime = Date.now();
-                
-                logger.info('Data fetched successfully from OpenSheet', {
-                    rowCount: response.data.length,
-                    headers: this.cachedHeaders,
-                    cachedData: response.data
-                });
-                
-                return response.data;
-            } else {
-                logger.warn('OpenSheet returned empty data');
-                return [];
+            // Response API: { status, message, data: [...] }
+            const products = response.data?.data;
+            if (response.data?.status !== 'success' || !Array.isArray(products)) {
+                throw new Error('Response API barang tidak valid');
             }
 
+            this.cachedData = products;
+            this.lastFetchTime = Date.now();
+
+            logger.info('Data fetched successfully from API', { rowCount: products.length });
+            return products;
+
         } catch (error) {
-            logger.error('Error fetching from OpenSheet', {
+            logger.error('Error fetching from API', {
                 error: error.message,
-                stack: error.stack,
                 url: this.baseUrl,
                 code: error.code,
                 response: error.response?.status ? {
@@ -148,12 +60,9 @@ class SheetService {
                     statusText: error.response.statusText
                 } : undefined
             });
-            
-            // Return empty array instead of throwing to prevent unhandled rejection
-            return [];
+            throw error;
         }
     }
-
 }
 
 module.exports = new SheetService();

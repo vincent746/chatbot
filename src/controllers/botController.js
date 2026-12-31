@@ -1,5 +1,5 @@
 const botHandler = require('../bot/botHandler');
-const ragEngine = require('../rag/ragEngine');
+const agentEngine = require('../agent/agentEngine');
 const logger = require('../helper/logger');
 
 class BotController {
@@ -56,7 +56,7 @@ class BotController {
     async getBotStatus(req, res) {
         try {
             const status = botHandler.getStatus();
-            const systemStatus = await ragEngine.getSystemStatus();
+            const systemStatus = await agentEngine.getSystemStatus();
 
             res.json({
                 success: true,
@@ -76,13 +76,32 @@ class BotController {
     }
 
     /**
+     * Ambil QR terbaru dan status bot (untuk modul scan di dashboard)
+     * @param {Object} req - Express request object
+     * @param {Object} res - Express response object
+     */
+    async getQr(req, res) {
+        try {
+            res.json({ success: true, data: botHandler.getQrInfo() });
+
+        } catch (error) {
+            logger.logError(error, 'BotController.getQr');
+            res.status(500).json({
+                success: false,
+                message: 'Failed to get QR code',
+                error: error.message
+            });
+        }
+    }
+
+    /**
      * Send message via API
      * @param {Object} req - Express request object
      * @param {Object} res - Express response object
      */
     async sendMessage(req, res) {
         try {
-            const { to, message } = req.body;
+            const { to, message, admin_id: adminId = null } = req.body;
 
             if (!to || !message) {
                 return res.status(400).json({
@@ -98,7 +117,7 @@ class BotController {
                 });
             }
 
-            await botHandler.sendMessage(to, message);
+            await botHandler.sendAdminMessage(to, message, adminId);
             
             logger.info('Message sent via API', { to, messageLength: message.length });
 
@@ -135,7 +154,7 @@ class BotController {
             }
 
             const startTime = Date.now();
-            const ragResponse = await ragEngine.processQuery(query);
+            const ragResponse = await agentEngine.processQuery(query);
             const processingTime = Date.now() - startTime;
 
             logger.info('Query processed via API', { 
@@ -219,32 +238,6 @@ class BotController {
     }
 
     /**
-     * Clear bot cache
-     * @param {Object} req - Express request object
-     * @param {Object} res - Express response object
-     */
-    async clearCache(req, res) {
-        try {
-            botHandler.clearCache();
-            
-            logger.info('Cache cleared via API');
-
-            res.json({
-                success: true,
-                message: 'Cache cleared successfully'
-            });
-
-        } catch (error) {
-            logger.logError(error, 'BotController.clearCache');
-            res.status(500).json({
-                success: false,
-                message: 'Failed to clear cache',
-                error: error.message
-            });
-        }
-    }
-
-    /**
      * Shutdown bot
      * @param {Object} req - Express request object
      * @param {Object} res - Express response object
@@ -278,7 +271,7 @@ class BotController {
     async healthCheck(req, res) {
         try {
             const botStatus = botHandler.getStatus();
-            const systemStatus = await ragEngine.getSystemStatus();
+            const systemStatus = await agentEngine.getSystemStatus();
             
             const health = {
                 status: 'ok',

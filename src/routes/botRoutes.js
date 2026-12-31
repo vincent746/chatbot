@@ -19,9 +19,6 @@ const router = express.Router();
  *         activeUsers:
  *           type: number
  *           description: Number of active users
- *         cachedResponses:
- *           type: number
- *           description: Cached responses count
  *     MessageRequest:
  *       type: object
  *       required:
@@ -36,6 +33,10 @@ const router = express.Router();
  *           type: string
  *           description: Message content
  *           example: "Hallo dari bot!"
+ *         admin_id:
+ *           type: integer
+ *           description: ID admin di dashboard (disimpan sebagai pengirim ADMIN)
+ *           example: 1
  *     QueryRequest:
  *       type: object
  *       required:
@@ -96,6 +97,23 @@ router.post('/initialize', botController.initializeBot);
  *         description: Failed to get status
  */
 router.get('/status', botController.getBotStatus);
+
+/**
+ * @swagger
+ * /api/bot/qr:
+ *   get:
+ *     summary: QR code dan status bot
+ *     description: >
+ *       Untuk modul scan di dashboard. state: STOPPED (belum jalan, panggil /initialize),
+ *       INITIALIZING (sedang memulai), WAITING_QR_SCAN (qr berisi gambar PNG base64 data URL),
+ *       READY (terhubung, account berisi nomor dan nama akun WhatsApp).
+ *       QR WhatsApp berganti sekitar tiap 20 detik, jadi panggil ulang tiap beberapa detik selama WAITING_QR_SCAN.
+ *     tags: [Bot Management]
+ *     responses:
+ *       200:
+ *         description: Status bot dan QR (jika sedang menunggu scan)
+ */
+router.get('/qr', botController.getQr);
 
 /**
  * @swagger
@@ -171,19 +189,6 @@ router.post('/query', botController.processQuery);
  *         description: Broadcast completed
  */
 router.post('/broadcast', botController.broadcastMessage);
-
-/**
- * @swagger
- * /api/bot/cache/clear:
- *   post:
- *     summary: Clear response cache
- *     description: Clear bot response cache
- *     tags: [Bot Management]
- *     responses:
- *       200:
- *         description: Cache cleared successfully
- */
-router.post('/cache/clear', botController.clearCache);
 
 /**
  * @swagger
